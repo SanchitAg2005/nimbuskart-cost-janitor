@@ -75,4 +75,27 @@ variable "ssh_allowed_cidr" {
   default     = "0.0.0.0/0"
 }
 
+# ------------------------------------------------------------------------------
+# Compute Configuration Variables
+# ------------------------------------------------------------------------------
+
+variable "instance_type" {
+  type        = string
+  description = "EC2 instance architecture size type used for resource provisioning"
+  default     = "t2.micro"
+}
+
+variable "ami_id" {
+  type        = string
+  description = "The Amazon Machine Image ID used to build EC2 virtual machines. Defaults to a widely-used mock AMI."
+  default     = "ami-0c55b159cbfafe1f0"
+}
+
+variable "key_name" {
+  type        = string
+  description = "Optional key pair name to configure SSH credentials on EC2 instances"
+  default     = null
+}
+
+
 

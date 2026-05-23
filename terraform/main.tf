@@ -79,8 +79,67 @@ module "security" {
 # ------------------------------------------------------------------------------
 # Placeholder Cost-Hygiene Test Resources
 # ------------------------------------------------------------------------------
-# In the implementation phase, resources that simulate cost waste can be added here:
+# In the implementation phase, resources that simulate cost waste are provisioned here:
 # - Unused/detached GP3 volumes to trigger janitor scan alerts
 # - Unassociated Elastic IP Addresses
 # - Inactive Application Load Balancer
 # - S3 Buckets configured with incomplete multipart uploads
+
+# ------------------------------------------------------------------------------
+# Simulated Workloads for Cost Hygiene Auditing
+# ------------------------------------------------------------------------------
+
+# 1. Running Web Tier Workload Instance
+# This instance represents an active, legitimate web workload.
+# Since it is running and serves web requests, the Janitor daemon should recognize it
+# as active and exclude it from cost remediation cleanup routines.
+resource "aws_instance" "running_web" {
+  ami                    = var.ami_id
+  instance_type          = var.instance_type
+  key_name               = var.key_name
+  subnet_id              = module.network.public_subnet_ids[0]
+  vpc_security_group_ids = [module.security.web_security_group_id]
+
+  # Required tagging compliance
+  tags = {
+    Name        = "${var.environment}-${var.project_name}-running-web"
+    Project     = var.project_name
+    Environment = var.environment
+    Owner       = var.owner
+    ManagedBy   = "terraform"
+    Purpose     = "Simulate running web tier workload for cost hygiene auditing"
+  }
+}
+
+# 2. Stopped/Idle Workload Instance Candidate
+# This instance is intended to simulate an orphaned, idle, or deprecated compute resource.
+# Real-world engineering teams often leave development, testing, or migration instances
+# stopped/idle without deleting them, leading to hidden EBS volume storage costs and general
+# resource sprawl. The Cost Janitor daemon scans for stopped instances exceeding age
+# thresholds, alerting owners or terminating them.
+resource "aws_instance" "stopped_idle" {
+  ami                    = var.ami_id
+  instance_type          = var.instance_type
+  key_name               = var.key_name
+  subnet_id              = module.network.public_subnet_ids[1]
+  vpc_security_group_ids = [module.security.web_security_group_id]
+
+  # Required tagging compliance
+  tags = {
+    Name        = "${var.environment}-${var.project_name}-stopped-idle"
+    Project     = var.project_name
+    Environment = var.environment
+    Owner       = var.owner
+    ManagedBy   = "terraform"
+    Purpose     = "Simulate stopped/idle workload candidate for cost hygiene deletion scanning"
+  }
+}
+
+# 3. State Control for Stopped Workload
+# Enforces the 'stopped' power state on the idle instance immediately upon provisioning.
+# This guarantees that the instance remains inactive to trigger cost janitor audit/cleanup detection.
+resource "aws_ec2_instance_state" "stopped_idle_state" {
+  instance_id = aws_instance.stopped_idle.id
+  state       = "stopped"
+}
+

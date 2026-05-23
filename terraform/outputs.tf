@@ -39,4 +39,15 @@ output "web_security_group_id" {
   description = "The unique identifier of the provisioned web tier security group"
 }
 
+output "running_web_instance_id" {
+  value       = aws_instance.running_web.id
+  description = "The unique instance identifier of the running web workload"
+}
+
+output "stopped_idle_instance_id" {
+  value       = aws_instance.stopped_idle.id
+  description = "The unique instance identifier of the stopped/idle workload"
+}
+
+
 
