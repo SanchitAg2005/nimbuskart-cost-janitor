@@ -63,3 +63,16 @@ variable "owner" {
   default     = "DevOps-Candidate"
 }
 
+# ------------------------------------------------------------------------------
+# SSH Access Control Configuration
+# ------------------------------------------------------------------------------
+# WARNING: Defaulting to "0.0.0.0/0" permits SSH traffic from any internet source.
+# This setting is highly insecure and should only be used in sandbox or local environments.
+# For production systems, restrict this CIDR to a trusted corporate subnet or a Bastion host.
+variable "ssh_allowed_cidr" {
+  type        = string
+  description = "Configurable CIDR block allowed to initiate SSH connections to instances"
+  default     = "0.0.0.0/0"
+}
+
+

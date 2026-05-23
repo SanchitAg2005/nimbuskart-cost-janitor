@@ -34,3 +34,9 @@ output "internet_gateway_id" {
   description = "The ID of the internet gateway created by the system module"
 }
 
+output "web_security_group_id" {
+  value       = module.security.web_security_group_id
+  description = "The unique identifier of the provisioned web tier security group"
+}
+
+

@@ -65,6 +65,17 @@ module "network" {
   owner               = var.owner
 }
 
+# Reusable Web Tier Security Group Component Module
+module "security" {
+  source = "./modules/security"
+
+  vpc_id           = module.network.vpc_id
+  environment      = var.environment
+  project_name     = var.project_name
+  owner            = var.owner
+  ssh_allowed_cidr = var.ssh_allowed_cidr
+}
+
 # ------------------------------------------------------------------------------
 # Placeholder Cost-Hygiene Test Resources
 # ------------------------------------------------------------------------------
