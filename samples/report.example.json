@@ -1,0 +1,86 @@
+{
+  "timestamp": "2026-05-23T00:00:00Z",
+  "execution_mode": "DRY_RUN",
+  "region": "us-east-1",
+  "summary": {
+    "resources_scanned": 142,
+    "orphans_found": 5,
+    "resources_deleted": 0,
+    "potential_monthly_savings_usd": 68.20
+  },
+  "resources": [
+    {
+      "resource_id": "vol-0a3b8cd9e8f7g6h5i",
+      "resource_type": "ebs_volume",
+      "state": "available",
+      "size_gb": 150,
+      "volume_type": "gp3",
+      "created_at": "2026-04-10T12:30:45Z",
+      "days_unused": 43,
+      "estimated_monthly_cost_usd": 12.00,
+      "tags": [
+        {
+          "Key": "Environment",
+          "Value": "sandbox"
+        },
+        {
+          "Key": "Owner",
+          "Value": "retired-developer"
+        }
+      ]
+    },
+    {
+      "resource_id": "vol-0f2c4da8e0f9a8b7c",
+      "resource_type": "ebs_volume",
+      "state": "available",
+      "size_gb": 400,
+      "volume_type": "gp3",
+      "created_at": "2026-05-01T08:15:00Z",
+      "days_unused": 22,
+      "estimated_monthly_cost_usd": 32.00,
+      "tags": []
+    },
+    {
+      "resource_id": "eipalloc-01a2b3c4d5e6f7g8h",
+      "resource_type": "elastic_ip",
+      "public_ip": "54.210.89.44",
+      "created_at": "2026-03-15T09:00:00Z",
+      "days_unassociated": 69,
+      "estimated_monthly_cost_usd": 3.60,
+      "tags": [
+        {
+          "Key": "Project",
+          "Value": "LegacyDemo"
+        }
+      ]
+    },
+    {
+      "resource_id": "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/idle-internal-alb/9e8d7c6b5a4f3e2d",
+      "resource_type": "application_load_balancer",
+      "dns_name": "idle-internal-alb-123456789.us-east-1.elb.amazonaws.com",
+      "created_at": "2025-12-01T14:00:00Z",
+      "days_idle": 173,
+      "estimated_monthly_cost_usd": 16.20,
+      "tags": [
+        {
+          "Key": "Environment",
+          "Value": "staging"
+        }
+      ]
+    },
+    {
+      "resource_id": "arn:aws:s3:::analytics-ingestion-temp-bucket",
+      "resource_type": "s3_multipart_uploads",
+      "pending_uploads_count": 14,
+      "total_part_size_gb": 191.3,
+      "oldest_upload_created_at": "2026-04-05T20:11:33Z",
+      "estimated_monthly_cost_usd": 4.40,
+      "tags": [
+        {
+          "Key": "CleanupPolicy",
+          "Value": "Ephemeral"
+        }
+      ]
+    }
+  ]
+}

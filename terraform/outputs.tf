@@ -1,0 +1,36 @@
+# ==============================================================================
+# Global Outputs Configuration
+# NimbusKart Cloud Cost Hygiene & Automation Challenge
+# ==============================================================================
+
+output "environment" {
+  value       = var.environment
+  description = "The target environment environment scope"
+}
+
+output "aws_region" {
+  value       = var.aws_region
+  description = "Target deployment AWS region"
+}
+
+output "localstack_active" {
+  value       = var.use_localstack
+  description = "Boolean indicating if LocalStack integration endpoint redirect is enabled"
+}
+
+# Module Outputs Delegation
+output "vpc_id" {
+  value       = module.network.vpc_id
+  description = "The ID of the primary VPC network created by the system module"
+}
+
+output "public_subnet_ids" {
+  value       = module.network.public_subnet_ids
+  description = "List of public subnet IDs created by the system module"
+}
+
+output "internet_gateway_id" {
+  value       = module.network.internet_gateway_id
+  description = "The ID of the internet gateway created by the system module"
+}
+

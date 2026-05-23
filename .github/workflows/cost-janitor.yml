@@ -1,0 +1,133 @@
+# ==============================================================================
+# GitHub Actions Workflow - NimbusKart Cloud Cost Hygiene & Automation Janitor
+# Automated Testing, Quality Assurance, and Periodic Cost Auditing Pipeline
+# ==============================================================================
+
+name: Cloud Cost Hygiene Janitor
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  schedule:
+    # Trigger automatically at 00:00 every day to scan environment cost hygiene
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      execution_mode:
+        description: 'Target Run Mode for Janitor Execution'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - delete
+      aws_region:
+        description: 'Target AWS region code'
+        required: true
+        default: 'us-east-1'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # Job 1: Quality Assurance & Unit Verification
+  # ----------------------------------------------------------------------------
+  code-quality-and-test:
+    name: Code Quality and Unit Testing
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python Environment
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install System Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f janitor/requirements.txt ]; then pip install -r janitor/requirements.txt; fi
+          pip install ruff black # Adding format validation tooling
+
+      - name: Verify Python Formatting (Black)
+        run: black --check janitor/
+
+      - name: Lint Code Base (Ruff)
+        run: ruff check janitor/
+
+      - name: Execute pytest test suite
+        run: pytest janitor/
+
+  # ----------------------------------------------------------------------------
+  # Job 2: Terraform Validation Check
+  # ----------------------------------------------------------------------------
+  terraform-validate:
+    name: Terraform Format and Validate
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Terraform CLI
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.6.0'
+
+      - name: Verify Terraform Formatting
+        run: terraform fmt -check -recursive terraform/
+
+      - name: Initialize and Validate Configurations
+        run: |
+          cd terraform
+          terraform init -backend=false
+          terraform validate
+
+  # ----------------------------------------------------------------------------
+  # Job 3: Automated Dry-Run Cost Hygiene Scanning
+  # ----------------------------------------------------------------------------
+  execute-cost-hygiene-dry-run:
+    name: Scheduled Cost Hygiene Audit (Dry-Run)
+    needs: [code-quality-and-test, terraform-validate]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python Environment
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r janitor/requirements.txt
+
+      # Dynamic OIDC Role assumption for secure AWS access inside enterprise organizations
+      - name: Authenticate to AWS Account via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_CICD_ROLE_ARN }}
+          aws-region: ${{ github.event.inputs.aws_region || 'us-east-1' }}
+          audience: sigstore
+
+      - name: Execute Cost Hygiene Audit in Dry Run Mode
+        run: |
+          # Defaults to dry-run unless specifically configured via dispatch delete choice
+          MODE="--dry-run"
+          if [ "${{ github.event.inputs.execution_mode }}" = "delete" ]; then
+            MODE="--delete"
+          fi
+          
+          python janitor/janitor.py $MODE --region ${{ github.event.inputs.aws_region || 'us-east-1' }}
