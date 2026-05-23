@@ -120,7 +120,7 @@ python janitor/janitor.py --delete --localstack --region us-east-1 --threshold-d
 
 ## 5. Continuous Integration (CI/CD)
 
-The GitHub Actions configuration is stored under [.github/workflows/cost-janitor.yml](file:///cost-janitor.yml). It automates quality gates:
+The GitHub Actions configuration is stored under [.github/workflows/cost-janitor.yml](.github/workflows/cost-janitor.yml). It automates quality gates:
 1. **Linting and Formatting Verification:** Runs `ruff` checks and validates code format via `black`.
 2. **Unit Tests Run:** Executes the test suites under `janitor/tests/` using `pytest`.
 3. **Infrastructure Compliance:** Validates formatting and structures of all Terraform configurations recursively.
