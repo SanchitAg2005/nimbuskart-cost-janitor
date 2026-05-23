@@ -97,5 +97,22 @@ variable "key_name" {
   default     = null
 }
 
+# ------------------------------------------------------------------------------
+# Storage Configuration Variables
+# ------------------------------------------------------------------------------
+
+variable "ebs_volume_size" {
+  type        = number
+  description = "The capacity size of provisioned EBS block volumes in Gigabytes (GB)"
+  default     = 8
+}
+
+variable "ebs_volume_type" {
+  type        = string
+  description = "The performance backing storage type class of EBS block volumes"
+  default     = "gp3"
+}
+
+
 
 

@@ -143,3 +143,49 @@ resource "aws_ec2_instance_state" "stopped_idle_state" {
   state       = "stopped"
 }
 
+# ------------------------------------------------------------------------------
+# Storage Resources for Cost Hygiene Simulation
+# ------------------------------------------------------------------------------
+
+# 1. Stale or Underutilized Object Storage S3 Bucket
+# Simulates a bucket that contains orphaned files, outdated backups, or incomplete
+# multipart uploads, which incur silent costs. The Cost Janitor CLI utility scans for
+# such stale object storage containers based on size, age, or incomplete uploads.
+resource "aws_s3_bucket" "stale_bucket" {
+  bucket = lower("${var.environment}-${var.project_name}-stale-bucket-${var.owner}")
+
+  # Required tagging compliance
+  tags = {
+    Name        = lower("${var.environment}-${var.project_name}-stale-bucket")
+    Project     = var.project_name
+    Environment = var.environment
+    Owner       = var.owner
+    ManagedBy   = "terraform"
+    Purpose     = "Simulate stale or underutilized S3 bucket with incomplete uploads or old files"
+  }
+}
+
+# 2. Orphaned / Unattached Elastic Block Store (EBS) Volume
+# INTENTIONALLY UNATTACHED to simulate wasted block storage cost.
+# When an EC2 instance is terminated or deleted, its associated EBS volumes can sometimes
+# remain active (orphaned) if the 'delete_on_termination' attribute was disabled.
+# These detached volumes continue to accumulate active storage charges, acting as primary
+# targets for cost hygiene automation scripts. This volume intentionally has no 'aws_volume_attachment'
+# resource mapping.
+resource "aws_ebs_volume" "orphaned_ebs" {
+  availability_zone = var.availability_zones[0]
+  size              = var.ebs_volume_size
+  type              = var.ebs_volume_type
+
+  # Required tagging compliance
+  tags = {
+    Name        = "${var.environment}-${var.project_name}-orphaned-ebs"
+    Project     = var.project_name
+    Environment = var.environment
+    Owner       = var.owner
+    ManagedBy   = "terraform"
+    Purpose     = "Simulate orphaned, unattached EBS volume generating wasted block storage costs"
+  }
+}
+
+

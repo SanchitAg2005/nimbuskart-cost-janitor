@@ -49,5 +49,16 @@ output "stopped_idle_instance_id" {
   description = "The unique instance identifier of the stopped/idle workload"
 }
 
+output "stale_bucket_name" {
+  value       = aws_s3_bucket.stale_bucket.id
+  description = "The unique bucket name identifier of the stale object storage"
+}
+
+output "orphaned_ebs_volume_id" {
+  value       = aws_ebs_volume.orphaned_ebs.id
+  description = "The unique volume identifier of the orphaned unattached EBS storage"
+}
+
+
 
 
