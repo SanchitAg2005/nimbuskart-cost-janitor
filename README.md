@@ -1,6 +1,6 @@
 # NimbusKart Cost Janitor
 
-An enterprise-ready cloud automation platform designed to scan, audit, and clean up orphaned AWS resources to ensure operational cost efficiency.
+A Python CLI tool that scans AWS accounts for potentially wasteful resources, estimates their cost impact, and reports them for review.
 
 [![Cloud Cost Hygiene Janitor](https://github.com/SanchitAg2005/nimbuskart-cost-janitor/actions/workflows/cost-janitor.yml/badge.svg)](https://github.com/SanchitAg2005/nimbuskart-cost-janitor/actions/workflows/cost-janitor.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -9,113 +9,401 @@ An enterprise-ready cloud automation platform designed to scan, audit, and clean
 
 ---
 
-## 1. Overview
+## Overview
 
-As cloud infrastructures grow, resources such as detached block storage volumes, unassociated elastic public IPs, idle load balancers, and incomplete object storage multipart uploads frequently remain active due to deprecated pipelines, failed deployments, or developer oversights. 
+AWS infrastructure accumulates stale resources gradually. A stopped EC2 instance, an unattached EBS volume left behind after a termination, or an empty S3 bucket from a retired project can all continue generating costs — silently, across multiple AWS services, without any obvious operational impact.
 
-This repository introduces:
-1. **Modular Infrastructure Provisioning (Terraform):** Declarative infrastructure models compatible with LocalStack, enabling deterministic cost modeling and testing scenarios.
-2. **Resource Hygiene Daemon (Python CLI):** An operational CLI daemon styled with `rich` console interfaces capable of executing audits (dry-runs) or immediate hard cleanup (deletions) on resources breaching retention thresholds.
+NimbusKart Cost Janitor automates the **detection, analysis, and reporting** of these resources using explicit eligibility rules. It identifies candidates, estimates their monthly cost impact, and produces a structured terminal report — giving engineers clear visibility into what should be cleaned up and why.
+
+> **Note on deletion**: The CLI exposes a `--delete` mode as a workflow scaffold, but actual AWS resource deletion APIs are **not yet implemented**. The current tool is a detection and reporting system. See [Current Status](#current-status).
 
 ---
 
-## 2. Architecture
+## Why
+
+Orphaned and idle cloud resources have a predictable lifecycle:
+
+1. A developer spins up an EC2 instance for a migration or testing task.
+2. The task finishes. The instance is stopped but not terminated.
+3. Its EBS volumes remain attached — continuing to incur GP3 storage costs.
+4. Months pass. No one notices.
+
+The same pattern applies to EBS volumes explicitly detached and abandoned, S3 buckets created for temporary pipelines, and other short-lived resources that outlive their purpose.
+
+Manually tracking these resources means periodic AWS Console sessions across EC2, EBS, and S3 — repeating the same sequence of filters and checks. The cost of neglect compounds over time; the cost of detection shouldn't have to.
+
+---
+
+## Problem
+
+NimbusKart identifies resources that match specific eligibility criteria — not "unused" in a generic sense, but wasteful according to verifiable rules.
+
+### What it detects
+
+| Resource | Eligibility Condition |
+|---|---|
+| **EC2 Instance** | State is `stopped` AND no exemption tag |
+| **EBS Volume** | State is `available` (unattached) AND older than threshold AND no exemption tag |
+| **S3 Bucket** | Bucket age OR last-modified object age exceeds threshold AND (empty or stale) AND no exemption tag |
+
+### What it doesn't yet detect
+
+Elastic IPs, Application/Network Load Balancers, and incomplete S3 multipart uploads are planned but not currently implemented.
+
+---
+
+## How It Works
+
+```
+CLI entry point (argparse)
+        │
+        ├── --dry-run / --delete
+        ├── --region
+        ├── --profile
+        ├── --localstack
+        └── --threshold-days
+                │
+                ▼
+      CloudCostJanitor.__init__()
+                │
+                ├── boto3.Session (region + optional named profile)
+                └── _get_client() → real AWS  or  LocalStack endpoint
+                        │
+                        ▼
+              execute_cleanup()
+                        │
+            ┌───────────┼───────────┐
+            ▼           ▼           ▼
+      EC2 Scanner  EBS Scanner  S3 Scanner
+            │           │           │
+            └───────────┴───────────┘
+                        │
+                 Eligibility checks:
+                 - Resource state
+                 - Age threshold
+                 - Exemption tags
+                        │
+                 Cost estimation
+                 (US-East-1 pricing)
+                        │
+                 report_data aggregation
+                        │
+                 Rich terminal tables
+                 (summary + per-resource breakdown)
+```
+
+### CLI modes
+
+| Flag | Behavior |
+|---|---|
+| `--dry-run` | Scans and reports. No AWS changes. |
+| `--delete` | **Scaffold only** — scans and labels resources as "Pending Deletion" in the report. Does not call AWS delete APIs. |
+| `--region` | Target AWS region (default: `us-east-1`) |
+| `--profile` | Named AWS credential profile (default: environment credential chain) |
+| `--localstack` | Routes all boto3 clients to LocalStack (`localhost:4566`) for local testing |
+| `--threshold-days` | Minimum age (in days) before a resource is eligible (default: `7`). Use `0` to match regardless of age. |
+
+---
+
+## AWS Resource Coverage
+
+| Resource | Detection / Analysis | Deletion |
+|---|---|---|
+| Stopped EC2 Instances | ✅ Implemented | ❌ Not implemented |
+| Available / Unattached EBS Volumes | ✅ Implemented | ❌ Not implemented |
+| Empty / Stale S3 Buckets | ✅ Implemented | ❌ Not implemented |
+| Elastic IPs (unassociated) | 🔲 Planned | ❌ Not implemented |
+| Application / Network Load Balancers | 🔲 Planned | ❌ Not implemented |
+| S3 Incomplete Multipart Uploads | 🔲 Planned | ❌ Not implemented |
+
+### Detection rules
+
+**EC2 (stopped instances)**
+Instances in `stopped` state are flagged as candidates. Attached EBS volumes are queried to calculate the ongoing storage cost the stopped instance is generating.
+
+**EBS volumes**
+Volumes in `available` state (not attached to any instance) older than `--threshold-days` are flagged. Age is calculated from the volume's `CreateTime`.
+
+**S3 buckets**
+A bucket is a candidate if its age (from `CreationDate`) OR the age of its most recently modified object exceeds `--threshold-days`, AND the bucket is either empty or contains no recently active objects.
+
+Cost estimation uses US-East-1 standard public pricing:
+- EBS gp3: `$0.08 / GB-month`
+- S3 Standard: `$0.023 / GB-month`
+
+> These are approximate estimates, not actual AWS billing data.
+
+---
+
+## Exemption System
+
+Any resource tagged with one of the following keys is skipped unconditionally, regardless of state or age:
+
+| Tag Key | Intended Use |
+|---|---|
+| `CostHygieneExempt` | Explicit cleanup opt-out |
+| `KeepAlive` | Long-running resource that should not be removed |
+| `Production` | Active production resource |
+
+This makes the tool safe to run against environments that contain a mix of temporary and permanent infrastructure.
+
+---
+
+## Architecture
 
 ```mermaid
 graph LR
-    subgraph "Local Execution / CI Pipelines"
-        CLI["Cost Janitor CLI Script"]
-        GHA["GitHub Action Daemon"]
+    subgraph "Execution Environment"
+        CLI["Cost Janitor CLI\n(janitor.py)"]
+        GHA["GitHub Actions\n(daily scheduled dry-run)"]
     end
-    
-    subgraph "Target Cloud Context (AWS / LocalStack)"
-        EBS["Orphaned EBS Volumes"]
-        EIP["Unassociated EIPs"]
-        ELB["Idle Load Balancers"]
-        S3["Incomplete S3 Uploads"]
-        EC2["Stopped EC2 Workloads"]
+
+    subgraph "Target Environment"
+        AWS["Real AWS Account"]
+        LS["LocalStack\n(local testing)"]
     end
-    
-    CLI -->|AWS SDK Boto3| EBS
-    CLI -->|AWS SDK Boto3| EIP
-    CLI -->|AWS SDK Boto3| ELB
-    CLI -->|AWS SDK Boto3| S3
-    CLI -->|AWS SDK Boto3| EC2
-    
-    GHA -->|Trigger Schedule| CLI
+
+    subgraph "Implemented Scanners"
+        EC2["Stopped EC2 Instances"]
+        EBS["Unattached EBS Volumes"]
+        S3["Empty / Stale S3 Buckets"]
+    end
+
+    CLI -->|"boto3 (real)"| AWS
+    CLI -->|"boto3 (--localstack)"| LS
+    GHA -->|"OIDC + boto3"| AWS
+    GHA -->|schedule| CLI
+
+    AWS --> EC2
+    AWS --> EBS
+    AWS --> S3
+    LS --> EC2
+    LS --> EBS
+    LS --> S3
 ```
 
-For a deeper dive into setup mechanics and execution workflows, see the [Technical Walkthrough](docs/walkthrough.md).
+---
+
+## LocalStack & Terraform
+
+Terraform is not used to deploy NimbusKart itself. Its role is to provision a **reproducible set of test resources** inside LocalStack that the janitor can then scan — creating a local, cost-free test loop.
+
+```
+terraform apply --var="use_localstack=true"
+        ↓
+LocalStack receives provisioned resources:
+  - VPC, public subnets, security group
+  - Running EC2 instance  (should NOT be flagged — active)
+  - Stopped EC2 instance  (should be flagged)
+  - Unattached EBS volume (should be flagged)
+  - Empty S3 bucket       (should be flagged after threshold)
+        ↓
+python janitor/janitor.py --localstack --dry-run --threshold-days 0
+        ↓
+Rich terminal report showing expected detections
+```
+
+This end-to-end local test loop allows verification of scanner logic without incurring AWS costs or requiring live credentials.
 
 ---
 
-## 3. Current Detection Coverage
+## Technology Stack
 
-The Cost Janitor CLI utility implements active, multi-point resource hygiene inspections. Below is the current scanning and remediation status across AWS/LocalStack services:
-
-| Resource Type | Scope | Scan Status | Deletion Status | Savings Basis |
-| :--- | :--- | :--- | :--- | :--- |
-| **EC2 Instance (Stopped)** | Compute Workloads | **Implemented** | *Planned* | Attached volume storage cost |
-| **EBS Volume (GP3)** | Block Storage | **Implemented** | *Planned* | Standard GP3 rate ($0.08/GB-month) |
-| **S3 Bucket (Stale/Empty)** | Object Storage | **Implemented** | *Planned* | Bucket size ($0.023/GB-month) |
-| **Elastic IP (EIP)** | Networking | *Planned* | *Planned* | Unassociated EIP hourly fee ($0.005/hr) |
-| **Load Balancer (ELBv2)** | Traffic Routing | *Planned* | *Planned* | ALB hourly base fee ($0.0225/hr) |
-| **Multipart Uploads** | Object Storage | *Planned* | *Planned* | Incomplete upload chunks size |
+| Component | Technology | Role |
+|---|---|---|
+| Language | Python 3.11+ | Core application |
+| AWS SDK | boto3 ≥ 1.34 | AWS and LocalStack API access |
+| CLI | argparse | Argument parsing and mode selection |
+| Terminal output | Rich ≥ 13.7 | Styled tables and console rendering |
+| Testing | pytest ≥ 8.0 | Unit tests |
+| Test mocking | pytest monkeypatch | boto3 API simulation without AWS |
+| Infrastructure | Terraform ≥ 1.5 | LocalStack test environment provisioning |
+| Local simulation | LocalStack | AWS-compatible local testing |
+| CI/CD | GitHub Actions | Automated testing, linting, scheduled scanning |
+| AWS auth (CI) | OIDC | Keyless AWS authentication in GitHub Actions |
 
 ---
 
-## 4. How to Run Locally
+## Setup
 
-### Fast Track Operational Command
-Detailed commands are documented in the [Operations Manual](docs/walkthrough.md). Below is a quick start workflow:
+### Prerequisites
+
+- Python 3.11+
+- pip
+- AWS credentials configured (for real AWS runs)
+- LocalStack running locally (for local testing)
+- Terraform (for provisioning local test resources)
+
+### Install dependencies
 
 ```bash
-# 1. Initialize Python virtual environment
 python -m venv venv
-source venv/bin/activate  # Or .\venv\Scripts\Activate.ps1 on Windows
+source venv/bin/activate       # macOS/Linux
+# .\venv\Scripts\Activate.ps1  # Windows PowerShell
 
-# 2. Install dependencies
 pip install -r janitor/requirements.txt
+```
 
-# 3. Provision environment inside LocalStack
+### Provision LocalStack test environment (optional)
+
+Start LocalStack, then:
+
+```bash
 cd terraform
-terraform init && terraform apply -auto-approve
+terraform init
+terraform apply -auto-approve -var="use_localstack=true"
 cd ..
+```
 
-# 4. Execute the cost janitor in dry-run audit mode
+---
+
+## Usage
+
+### Dry-run audit against LocalStack
+
+```bash
 python janitor/janitor.py --dry-run --localstack --region us-east-1 --threshold-days 0
 ```
 
----
+### Dry-run audit against a real AWS account
 
-## 5. Decisions & Deviations
+```bash
+python janitor/janitor.py --dry-run --region us-east-1
+```
 
-### A. Local-First Development via LocalStack
-Instead of requiring active AWS accounts with live billing to execute and test cost cleanup routines, the infrastructure is completely built to integrate with LocalStack. This ensures:
-* Zero financial overhead during manual/automated testing.
-* Offline execution support.
-* Absolute parity between local development and execution runtime environment targets.
+### Dry-run with named AWS profile and custom threshold
 
-### B. Standardized Resource Exclusion Tags
-To support critical infrastructure that should not be terminated by automated cleanups (e.g., persistent databases or disaster recovery standby components), a tag validation layer has been implemented. Any resource bearing tags matching the keys specified in `constants.py` (e.g., `CostHygieneExempt`, `KeepAlive`, `Production`) is skipped.
+```bash
+python janitor/janitor.py --dry-run --profile my-aws-profile --region eu-west-1 --threshold-days 14
+```
 
----
+### Delete mode (scaffold — does not execute AWS deletions)
 
-## 6. Trade-Offs
+```bash
+python janitor/janitor.py --delete --region us-east-1
+```
 
-### A. Modular Structure vs. Monolithic Simplicity
-Although a single Python file could hold all configuration constants and CLI operations, we separated `janitor.py`, `constants.py`, and `tests/` to establish clean separation of concerns. This decision supports modular feature expansion (such as adding RDS or ElastiCache support) but increases directory management complexity.
-
-### B. Inline Resource Aggregation vs. Event-Driven Triggers
-Our current architecture uses a cron-like model (via scheduled GitHub Actions) to run audit scans daily. A real-time alternative would be deploying AWS Config Rules or EventBridge events coupled to lambda functions. We selected the batch/scheduled CLI approach to minimize deployment footprint, keep the setup highly portable, and provide a single view of the estate's hygiene status rather than triggering multiple small executions.
+> `--delete` changes the report labels to "Pending Deletion" but **does not call any AWS delete, terminate, or release APIs**. Actual deletion logic is not yet implemented.
 
 ---
 
-## 7. AI Usage Disclosure & Engineering Acceleration
+## Running Tests
 
-This codebase was developed utilizing Gemini 3.5 Flash (High) via Antigravity, an agentic coding assistant by Google DeepMind, as a high-velocity development scaffolding tool. 
+```bash
+pytest janitor/
+```
 
-While the AI accelerated initial boilerplate construction and environment setup:
-* **Custom Business Logic**: The real boto3 resource detection rules, date comparison logic, error boundaries, S3 tag evaluation fallbacks, and multi-AZ subnet bindings were manually designed and engineered.
-* **Test Definitions**: Mock structures, timedelta offsets, and monkeypatch paradigms in `test_janitor.py` were tailored and validated step-by-step.
-* **Architectural Review**: System boundaries, least-privilege IAM planning, and tagging structures were rigorously audited, refined, and tested locally using LocalStack to meet production enterprise engineering standards.
+The test suite covers:
+
+- Constants and configuration loading
+- `CloudCostJanitor` initialization (dry-run and delete modes)
+- Tag exemption logic (no tags, non-exempt tags, exempt tags)
+- EC2 stopped-instance scanning (stopped vs. running, volume cost calculation)
+- EBS volume scanning (age threshold filtering, in-use vs. available, exemption)
+- S3 bucket scanning (empty vs. stale vs. active, age threshold, `NoSuchTagSet` error handling)
+
+All tests mock the boto3 layer using `monkeypatch` — no AWS connectivity required.
+
+---
+
+## CI/CD
+
+The GitHub Actions workflow runs on every push and pull request to `main`/`master`, and on a daily schedule.
+
+### Code quality and test validation (every push/PR)
+
+```
+Checkout → Python 3.11 setup → Install dependencies
+  ├── Black formatting check
+  ├── Ruff linting
+  └── pytest (full unit test suite)
+```
+
+### Terraform validation (every push/PR)
+
+```
+Checkout → Terraform CLI setup
+  ├── terraform fmt -check
+  └── terraform init -backend=false && terraform validate
+```
+
+### Scheduled dry-run against AWS (daily at 00:00 UTC / manual dispatch)
+
+```
+Checkout → Python 3.11 setup → Install dependencies
+  → AWS OIDC authentication (no static keys)
+  → python janitor/janitor.py --dry-run --region <target>
+```
+
+The scheduled scan uses **GitHub OIDC token exchange** (`id-token: write` permission) to assume an IAM role via `aws-actions/configure-aws-credentials` — no AWS access keys are stored in repository secrets. The scan defaults to `--dry-run` unless `delete` is explicitly selected via manual `workflow_dispatch`.
+
+---
+
+## Current Status
+
+### Implemented
+
+- CLI with `--dry-run` / `--delete` / `--region` / `--profile` / `--localstack` / `--threshold-days`
+- Stopped EC2 instance detection
+- Unattached EBS volume detection (with age threshold)
+- Empty / stale S3 bucket detection (with age threshold)
+- Tag-based resource exemption (`CostHygieneExempt`, `KeepAlive`, `Production`)
+- Per-resource cost estimation (US-East-1 pricing constants)
+- Rich terminal report — summary table + per-resource detail
+- Structured `report_data` aggregation across all scans
+- pytest unit tests with monkeypatched boto3 mocks
+- LocalStack endpoint routing
+- Terraform test infrastructure (VPC, EC2, EBS, S3 in LocalStack)
+- GitHub Actions CI (pytest, Black, Ruff, Terraform validate)
+- Scheduled daily dry-run with OIDC-based AWS authentication
+
+### Not yet implemented
+
+- AWS resource deletion (for all resource types)
+- Elastic IP detection
+- ALB / NLB detection
+- S3 incomplete multipart-upload detection
+- JSON/file report output
+- boto3 paginator support (current scans use single-page API responses)
+- Remote Terraform state backend
+
+---
+
+## Engineering Decisions & Trade-offs
+
+### A. LocalStack-first development
+
+The infrastructure layer is built to be LocalStack-compatible from the start. This means:
+
+- Zero AWS cost during development and testing.
+- Fully offline execution support.
+- Deterministic test environments via Terraform provisioning.
+
+The tradeoff is slightly more complex provider configuration in Terraform (explicit `skip_credentials_validation`, `s3_use_path_style`, endpoint overrides) to maintain parity between local and real-AWS execution.
+
+### B. Standardized exemption tags
+
+Rather than maintaining a resource-specific allowlist that would require updating alongside the resource inventory, the exemption system uses known tag keys. Any resource carrying `CostHygieneExempt`, `KeepAlive`, or `Production` is skipped.
+
+This delegates the protection decision to the infrastructure team that tags the resource — rather than requiring the janitor to maintain knowledge of every individual resource that should be preserved.
+
+### C. Batch/scheduled model vs. event-driven
+
+The current architecture uses a cron-like execution model (scheduled GitHub Actions) to run audits periodically. The alternative — real-time AWS Config Rules or EventBridge-triggered Lambda functions — would provide faster detection but introduces deployment complexity and cost.
+
+The batch/CLI model is portable, easier to test, and produces a single consolidated view of the environment's hygiene status rather than fragmented per-event notifications.
+
+---
+
+## AI Usage Disclosure
+
+This codebase was developed using Gemini 3.5 Flash (High) via Antigravity, an agentic coding assistant by Google DeepMind, for initial scaffolding and boilerplate acceleration.
+
+The following were manually designed and validated:
+
+- boto3 resource detection rules and eligibility conditions
+- S3 `NoSuchTagSet` error handling and tag evaluation fallback logic
+- Age-threshold filtering and date comparison logic
+- Test mock structures, `timedelta` offsets, and `monkeypatch` patterns in `test_janitor.py`
+- Terraform modular design, LocalStack provider compatibility, and simulated orphan resource intent
+- System boundaries, tagging exemption structure, and scheduled OIDC-based CI design
